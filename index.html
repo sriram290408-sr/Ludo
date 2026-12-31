@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ludo online</title>
+<style>
+body{margin:0;min-height:100vh;padding:14px;box-sizing:border-box;background:radial-gradient(circle at 50% 0,#4a3aa8,#171238 70%) fixed;color:#fff;font:16px/1.45 "Trebuchet MS",sans-serif;text-align:center}
+h2{margin:6px 0 12px;font-size:2rem;letter-spacing:.04em;text-shadow:0 3px 0 #0006}
+.panel{max-width:380px;margin:auto;background:#ffffff14;border:1px solid #fff3;border-radius:18px;padding:18px}
+.art{width:100%;max-width:280px}
+#board{width:min(100%,560px,72vh);background:#fff;border:8px solid #f6c04d;border-radius:14px;box-shadow:0 14px 34px #0009;touch-action:manipulation}
+button,input{font:inherit;padding:11px 20px;border-radius:30px;border:0;margin:5px}
+button{background:linear-gradient(#ffe37a,#ffb51f);color:#33210a;cursor:pointer;font-weight:bold;box-shadow:0 4px 0 #a96a00}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #a96a00}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #7ee0ff}
+input{width:8em;text-transform:uppercase;text-align:center;font-weight:bold}
+#code{display:block;font-size:2.4rem;letter-spacing:.25em;font-weight:bold;color:#ffe37a}
+#cards{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:0 0 10px}
+.card{display:flex;align-items:center;gap:6px;padding:5px 12px;border-radius:30px;background:#0005;border:2px solid transparent}
+.card svg{width:28px;height:28px}
+.card.on{border-color:#ffe37a;box-shadow:0 0 14px #ffe37a99}
+#roll{width:92px;height:92px;padding:12px;border-radius:22px}
+#roll:disabled{opacity:.7}
+#die svg{width:100%;height:100%}
+.spin{display:block;width:100%;height:100%;animation:spin .5s}
+#die,#die span{display:block;width:68px;height:68px}
+@keyframes spin{from{transform:rotate(-360deg) scale(.5)}}
+.can{cursor:pointer;stroke:#111;stroke-width:.09;stroke-dasharray:.2 .12;animation:pulse .8s linear infinite}
+@keyframes pulse{to{stroke-dashoffset:-.64}}
+#win{position:fixed;inset:0;background:#000b;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2}
+#win svg{width:170px}
+#win p{font-size:2rem;font-weight:bold;margin:10px}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<h2>Ludo online</h2>
+<div id="lobby" class="panel">
+<svg class="art" viewBox="0 0 200 120" role="img" aria-label="Ludo dice and coins">
+<g transform="rotate(-14 70 60)"><rect x="42" y="30" width="56" height="56" rx="12" fill="#fff"/><g fill="#d93636"><circle cx="56" cy="44" r="5"/><circle cx="70" cy="58" r="5"/><circle cx="84" cy="72" r="5"/></g></g>
+<g transform="rotate(16 130 66)"><rect x="106" y="44" width="48" height="48" rx="11" fill="#fff"/><g fill="#2568c9"><circle cx="118" cy="56" r="4.5"/><circle cx="142" cy="56" r="4.5"/><circle cx="118" cy="80" r="4.5"/><circle cx="142" cy="80" r="4.5"/><circle cx="130" cy="68" r="4.5"/></g></g>
+<g stroke="#fff" stroke-width="3"><circle cx="28" cy="96" r="14" fill="#d93636"/><circle cx="64" cy="102" r="14" fill="#23944a"/><circle cx="140" cy="103" r="14" fill="#e5a800"/><circle cx="176" cy="92" r="14" fill="#2568c9"/></g>
+<path d="M82 26l8-18 10 12 10-12 8 18z" fill="#ffd23f"/></svg>
+  <p><button id="host">Create a room</button></p>
+  <p><input id="joinCode" maxlength="5" placeholder="Code" aria-label="Room code"><button id="join">Join room</button></p>
+</div>
+<div id="room" hidden>
+  <div id="codeLine">Room code: <span id="code"></span></div>
+  <p id="info"></p>
+  <button id="start" hidden>Start game</button>
+</div>
+<div id="play" hidden>
+  <div id="cards"></div>
+  <svg id="board" viewBox="0 0 15 15"></svg>
+  <p><button id="roll" aria-label="Roll dice"><span id="die"></span></button></p>
+</div>
+<div id="win" hidden>
+  <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M28 12h44v24c0 16-10 26-22 26S28 52 28 36z" fill="#ffd23f"/><path d="M28 20H14c0 16 8 24 18 24M72 20h14c0 16-8 24-18 24" fill="none" stroke="#ffd23f" stroke-width="6"/><path d="M44 60h12v18H44zM32 78h36v12H32z" fill="#e5a800"/><path d="M50 22l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z" fill="#fff"/></svg>
+  <p id="winText"></p>
+  <button id="again">Play again</button>
+</div>
+<p id="msg" role="status"></p>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const NAMES=['Red','Green','Yellow','Blue'],COL=['#d93636','#23944a','#e5a800','#2568c9'];
+const PREFIX='ludo-room-7f3a-',SEATS=[0,2,1,3],SAFE=[0,8,13,21,26,34,39,47];
+const line=(x,y,dx,dy,n)=>Array.from({length:n},(_,i)=>[x+dx*i,y+dy*i]);
+const TRACK=[...line(1,6,1,0,5),...line(6,5,0,-1,6),[7,0],[8,0],...line(8,1,0,1,5),...line(9,6,1,0,6),[14,7],[14,8],...line(13,8,-1,0,5),...line(8,9,0,1,6),[7,14],[6,14],...line(6,13,0,-1,5),...line(5,8,-1,0,6),[0,7],[0,6]];
+const HOME=[line(1,7,1,0,5),line(7,1,0,1,5),line(13,7,-1,0,5),line(7,13,0,-1,5)];
+const BASE=[[0,0],[9,0],[9,9],[0,9]],END=[[6.6,7.5],[7.5,6.6],[8.4,7.5],[7.5,8.4]];
+
+let peer,isHost=false,conns=[],hostConn,me=0,S=null;
+
+// ---------- relay connection through public MQTT brokers ----------
+// The first letter of the room code says which broker the room is on.
+const BROKERS={A:'wss://broker.emqx.io:8084/mqtt',B:'wss://broker.hivemq.com:8884/mqtt'};
+function emitter(){const h={};return{on:(k,f)=>{h[k]=f},emit:(k,v)=>{if(h[k])h[k](v)}}}
+function Peer(id){
+  const self=emitter(),cid=Math.random().toString(36).slice(2,10);
+  let m,timer,again;
+  const open=(room,will)=>mqtt.connect(BROKERS[room.slice(-5)[0]]||BROKERS.A,{connectTimeout:8000,will:{topic:will.topic,payload:JSON.stringify(will.msg),qos:1}});
+  const pub=(topic,msg)=>m.publish(topic,JSON.stringify(msg),{qos:1});
+  self.destroy=()=>{clearTimeout(timer);clearInterval(again);if(m)m.end()};
+  if(id){ // host
+    const guests={};
+    m=open(id,{topic:id+'/down',msg:{t:'bye'}});
+    let ready=false;
+    m.on('connect',()=>m.subscribe(id+'/up',{qos:1},e=>{if(!e&&!ready){ready=true;clearTimeout(timer);self.emit('open')}}));
+    timer=setTimeout(()=>self.emit('error',{type:'server-unreachable'}),9000);
+    m.on('message',(_,raw)=>{
+      let x;try{x=JSON.parse(raw)}catch(e){return}
+      let c=guests[x.c];
+      if(x.t==='hi'){
+        if(!c){
+          c=guests[x.c]=emitter();
+          c.send=d=>pub(id+'/down/'+x.c,{t:'d',d});
+          self.emit('connection',c);
+          pub(id+'/down/'+x.c,{t:'ok'});c.emit('open');
+        }
+      }else if(c&&x.t==='d')c.emit('data',x.d);
+      else if(c&&x.t==='bye'){delete guests[x.c];c.emit('close')}
+    });
+  }else{ // guest
+    self.connect=host=>{
+      const c=emitter();let joined=false;
+      m=open(host,{topic:host+'/up',msg:{t:'bye',c:cid}});
+      c.send=d=>pub(host+'/up',{t:'d',c:cid,d});
+      timer=setTimeout(()=>self.emit('error',{type:m.connected?'peer-unavailable':'server-unreachable'}),15000);
+      const hi=()=>{if(!joined&&m.connected)pub(host+'/up',{t:'hi',c:cid})};
+      m.on('connect',()=>m.subscribe([host+'/down',host+'/down/'+cid],{qos:1},()=>{hi();clearInterval(again);again=setInterval(hi,2000)}));
+      m.on('message',(_,raw)=>{
+        let x;try{x=JSON.parse(raw)}catch(e){return}
+        if(x.t==='ok'&&!joined){joined=true;clearTimeout(timer);clearInterval(again);c.emit('open')}
+        else if(x.t==='d')c.emit('data',x.d);
+        else if(x.t==='bye')c.emit('close');
+      });
+      return c;
+    };
+    setTimeout(()=>self.emit('open'));
+  }
+  return self;
+}
+
+// ---------- connection ----------
+function need(){if(window.mqtt)return true;$('msg').textContent='Could not load the connection library. Check your internet and reload.';return false}
+function fail(t){$('msg').textContent=t;$('lobby').hidden=false}
+
+// Register a room in the background so that creating one is quick
+let spare=null,next=0,tries=0;
+function prepare(){
+  const code='AB'[next++%2]+Array.from({length:4},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.random()*31|0]).join('');
+  const p=new Peer(PREFIX+code),r={p,code,open:false,dead:false,use:null};
+  p.on('open',()=>{r.open=true;if(r.use)r.use()});
+  p.on('error',()=>{r.dead=true;if(r.use&&!S)retry()});
+  return r;
+}
+function retry(){
+  spare.p.destroy();spare=null;
+  if(++tries<2)return $('host').onclick();
+  tries=0;fail('Could not reach either connection server. Try mobile data or another Wi-Fi.');
+}
+
+$('host').onclick=()=>{
+  if(!need())return;
+  if(!spare||spare.dead){if(spare)spare.p.destroy();spare=prepare()}
+  const r=spare;peer=r.p;
+  $('lobby').hidden=true;$('msg').textContent='Creating room…';
+  r.use=()=>{
+    tries=0;
+    isHost=true;me=0;S={players:[0],turn:0,die:0,rolled:false,sixes:0,tokens:{},started:false,winner:null,note:''};
+    $('code').textContent=r.code;$('msg').textContent='';send();
+  };
+  if(r.open)r.use();
+  peer.on('connection',c=>{
+    c.on('open',()=>{
+      const seat=SEATS.find(s=>!S.players.includes(s));
+      if(S.started||seat===undefined){c.send({error:'That game has started or is full.'});return}
+      c.seat=seat;conns.push(c);S.players.push(seat);send();
+      c.on('data',d=>act(c.seat,d));
+      c.on('close',()=>leave(c));
+    });
+  });
+};
+
+$('join').onclick=()=>{
+  const code=$('joinCode').value.trim().toUpperCase();
+  if(!need())return;
+  if(spare){spare.p.destroy();spare=null}
+  if(code.length!==5)return $('msg').textContent='Enter the 5-character code.';
+  $('lobby').hidden=true;$('msg').textContent='Connecting…';
+  peer=new Peer();
+  peer.on('error',e=>{peer.destroy();fail(e.type==='peer-unavailable'?'No room with that code.':'Connection failed ('+e.type+'). Try again.')});
+  peer.on('open',()=>{
+    hostConn=peer.connect(PREFIX+code,{reliable:true});
+    hostConn.on('data',d=>{
+      if(d.error){peer.destroy();return fail(d.error)}
+      S=d.state;me=d.you;$('code').textContent=code;$('msg').textContent='';render();
+    });
+    hostConn.on('close',()=>{$('msg').textContent='The host left. The game has ended.';$('roll').disabled=true});
+  });
+};
+
+function send(){conns.forEach(c=>c.send({state:S,you:c.seat}));render()}
+function leave(c){
+  conns=conns.filter(x=>x!==c);
+  S.players=S.players.filter(p=>p!==c.seat);
+  delete S.tokens[c.seat];
+  S.note=NAMES[c.seat]+' left.';
+  if(S.started&&S.turn===c.seat)pass();
+  send();
+}
+const request=a=>isHost?act(me,a):hostConn.send(a);
+
+// ---------- rules (run only on the host) ----------
+function movable(p){
+  return S.tokens[p].map((t,i)=>(t<0?S.die===6:t<56&&t+S.die<=56)?i:-1).filter(i=>i>=0);
+}
+function pass(){
+  const order=[...S.players].sort();
+  S.turn=order.find(p=>p>S.turn)??order[0];
+  S.rolled=false;S.sixes=0;S.auto=false;
+}
+let rollNo=0;
+function act(seat,a){
+  if(!S.started||S.winner!==null||seat!==S.turn)return;
+  if(a.type==='roll'&&!S.rolled){
+    S.die=1+(Math.random()*6|0);S.rolled=true;
+    S.sixes=S.die===6?S.sixes+1:0;S.n=(S.n||0)+1;
+    S.note=NAMES[seat]+' rolled '+S.die+'.';
+    if(S.sixes===3){S.note+=' Three sixes, turn lost.';pass()}
+    else{
+      const m=movable(seat);
+      if(!m.length){S.note+=' No move possible.';pass()}
+      else if(new Set(m.map(i=>S.tokens[seat][i])).size===1){
+        S.auto=true;const n=++rollNo;
+        setTimeout(()=>{if(n===rollNo&&S.auto){S.auto=false;act(seat,{type:'move',i:m[0]})}},700);
+      }
+    }
+    send();
+  }else if(a.type==='move'&&S.rolled&&!S.auto&&movable(seat).includes(a.i)){
+    const t=S.tokens[seat],to=t[a.i]<0?0:t[a.i]+S.die;
+    t[a.i]=to;
+    let again=S.die===6||to===56;
+    if(to<=50){
+      const cell=(seat*13+to)%52;
+      if(!SAFE.includes(cell))for(const p of S.players)if(p!==seat)
+        S.tokens[p].forEach((o,j)=>{
+          if(o>=0&&o<=50&&(p*13+o)%52===cell){S.tokens[p][j]=-1;again=true;S.note=NAMES[seat]+' captured '+NAMES[p]+'!'}
+        });
+    }
+    if(t.every(x=>x===56))S.winner=seat;
+    else if(again)S.rolled=false;
+    else pass();
+    send();
+  }
+}
+$('start').onclick=()=>{
+  if(S.players.length<2)return;
+  S.turn=Math.min(...S.players);
+  S.started=true;S.winner=null;S.die=0;S.rolled=false;S.sixes=0;S.note='';S.auto=false;
+  S.players.forEach(p=>S.tokens[p]=[-1,-1,-1,-1]);
+  send();
+};
+$('roll').onclick=()=>request({type:'roll'});
+
+// ---------- effects ----------
+let audio,shown={},hop=null,lastRoll='',lastNote='';
+function beep(f,d=.08){
+  if(!window.AudioContext)return;
+  audio=audio||new AudioContext();
+  const o=audio.createOscillator(),g=audio.createGain();
+  o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.12,audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);
+  o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+d);
+}
+const PIPS=[[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]];
+const dieSvg=n=>'<svg viewBox="0 0 30 30"><rect x="1" y="1" width="28" height="28" rx="6" fill="#fff"/>'+PIPS[n-1].map(i=>`<circle cx="${7+i%3*8}" cy="${7+(i/3|0)*8}" r="2.8" fill="#222"/>`).join('')+'</svg>';
+const coinIcon=p=>`<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5" fill="${COL[p]}" stroke="#fff" stroke-width="2"/><text x="10" y="13.8" font-size="11" text-anchor="middle" fill="#fff">★</text></svg>`;
+$('again').onclick=()=>{if(isHost)$('start').onclick()};
+
+// ---------- drawing ----------
+const box=(x,y,w,h,f)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}" stroke="#555" stroke-width=".03"/>`;
+function render(){
+  $('room').hidden=false;
+  $('info').textContent='You are '+NAMES[me]+'. Players: '+S.players.map(p=>NAMES[p]).join(', ');
+  $('start').hidden=!isHost||S.started;$('start').disabled=S.players.length<2;
+  $('play').hidden=!S.started;$('info').hidden=S.started;if(!S.started)$('win').hidden=true;$('codeLine').hidden=S.started;
+  if(!S.started){$('msg').textContent=isHost?'Share the code, then start when everyone has joined.':'Waiting for the host to start.';return}
+  const mine=S.turn===me&&S.winner===null;
+  let h='<defs>'+COL.map((c,p)=>`<radialGradient id="g${p}" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="${c}"/><stop offset="1" stop-color="${c}"/></radialGradient>`).join('')+'</defs>';
+  BASE.forEach(([x,y],p)=>{
+    h+=box(x,y,6,6,COL[p])+`<rect x="${x+.8}" y="${y+.8}" width="4.4" height="4.4" rx=".8" fill="#fff"/>`;
+    for(const [dx,dy] of [[2,2],[4,2],[2,4],[4,4]])h+=`<circle cx="${x+dx}" cy="${y+dy}" r=".55" fill="${COL[p]}" opacity=".25"/>`;
+    h+=`<path transform="translate(${x+2.4} ${y+2.55})" d="M0 1L0 0L.3 .4L.6 -.1L.9 .4L1.2 0L1.2 1Z" fill="${COL[p]}"/>`;
+  });
+  TRACK.forEach(([x,y],i)=>{
+    h+=box(x,y,1,1,i%13===0?COL[i/13]:'#fff');
+    if(SAFE.includes(i))h+=`<text x="${x+.5}" y="${y+.8}" font-size=".8" text-anchor="middle" fill="#666">★</text>`;
+  });
+  HOME.forEach((cells,p)=>cells.forEach(([x,y])=>h+=box(x,y,1,1,COL[p])));
+  ['6,6 7.5,7.5 6,9','6,6 9,6 7.5,7.5','9,6 9,9 7.5,7.5','6,9 7.5,7.5 9,9'].forEach((pts,p)=>h+=`<polygon points="${pts}" fill="${COL[p]}" stroke="#fff" stroke-width=".05"/>`);
+  const can=mine&&S.rolled&&!S.auto?movable(me):[],stack={};
+  // draw your own tokens last so they stay tappable
+  [...S.players].sort((a,b)=>(a===me)-(b===me)).forEach(p=>S.tokens[p].forEach((goal,i)=>{
+    const key=p+'-'+i;let t=shown[key]??goal;
+    if(goal<t)t=goal;
+    shown[key]=t;
+    let x,y;
+    if(t<0){x=BASE[p][0]+2+(i%2)*2;y=BASE[p][1]+2+(i>>1)*2}
+    else if(t===56){x=END[p][0]+(i-1.5)*.2;y=END[p][1]}
+    else{
+      const c=t<=50?TRACK[(p*13+t)%52]:HOME[p][t-51],k=c.join();
+      const n=stack[k]=(stack[k]||0)+1;
+      x=c[0]+.5+(n-1)*.14;y=c[1]+.5-(n-1)*.14;
+    }
+    const ok=p===me&&can.includes(i);
+    h+=`<ellipse cx="${x+.05}" cy="${y+.12}" rx=".42" ry=".38" fill="#0005"/>
+<circle cx="${x}" cy="${y+.06}" r=".4" fill="${COL[p]}" stroke="#0008" stroke-width=".04"/>
+<circle cx="${x}" cy="${y-.02}" r=".39" fill="url(#g${p})" stroke="#fff" stroke-width=".06"/>
+<circle cx="${x}" cy="${y-.02}" r=".24" fill="none" stroke="#fff9" stroke-width=".05"/>
+<text x="${x}" y="${y+.11}" font-size=".36" text-anchor="middle" fill="#fff">★</text>
+<circle cx="${x}" cy="${y}" r=".45" fill="transparent" ${ok?`class="can" data-i="${i}"`:''}/>`;
+  }));
+  $('board').innerHTML=h;
+  const fresh=S.n!==undefined&&S.n!==lastRoll;
+  $('die').innerHTML=(fresh?'<span class="spin">':'<span>')+dieSvg(S.die||6)+'</span>';
+  if(fresh)beep(300,.2);
+  lastRoll=S.n;
+  if(S.note!==lastNote&&S.note.includes('captured'))beep(110,.5);
+  lastNote=S.note;
+  $('cards').innerHTML=[...S.players].sort().map(p=>`<div class="card${p===S.turn?' on':''}">${coinIcon(p)}<span>${NAMES[p]}${p===me?' (you)':''}<br><small>${S.tokens[p].filter(t=>t===56).length}/4 home</small></span></div>`).join('');
+  $('win').hidden=S.winner===null;
+  $('again').hidden=!isHost;
+  if(S.winner!==null)$('winText').textContent=S.winner===me?'You win!':NAMES[S.winner]+' wins!';
+  const behind=()=>S.players.flatMap(p=>S.tokens[p].map((g,i)=>[p+'-'+i,g])).filter(([k,g])=>shown[k]<g);
+  if(!hop&&behind().length)hop=setTimeout(()=>{
+    hop=null;
+    behind().forEach(([k])=>{shown[k]=shown[k]<0?0:shown[k]+1});
+    beep(620);render();
+  },120);
+  $('roll').disabled=!mine||S.rolled;
+  $('msg').textContent=S.winner!==null?NAMES[S.winner]+' wins!':
+    S.players.length<2?'Everyone else left.':
+    S.note+' '+(mine?(S.auto?'Moving…':S.rolled?'Tap a highlighted coin.':'Your turn.'):NAMES[S.turn]+"'s turn.");
+}
+$('board').onclick=e=>{const i=e.target.dataset.i;if(i!==undefined)request({type:'move',i:+i})};
+if(window.mqtt)spare=prepare();
+</script>
+</body></html>
